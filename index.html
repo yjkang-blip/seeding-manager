@@ -220,7 +220,7 @@ document.addEventListener('touchmove',e=>{
   if(Math.abs(t.clientX-_dragStartX)>5||Math.abs(t.clientY-_dragStartY)>5) _isDragging=true;
 },{passive:true});
 document.addEventListener('touchend',()=>{setTimeout(()=>{_isDragging=false;},50);});
-var DB={weekly:[],monthly:[],campaigns:[],exposure:[],cost:[],collabs:[],engagement:[],screenshots:[],galleryHidden:[],projects:[],campProducts:[],collabLabels:{}};
+var DB={weekly:[],monthly:[],campaigns:[],exposure:[],cost:[],collabs:[],engagement:[],screenshots:[],galleryHidden:[],projects:[],campProducts:[],collabLabels:{},urlAdded:null};
 var cur={tab:'dash',campType:'릴스',id:null,expView:'list',campProduct:'__all'};
 let _weeklyProject='기본'; // 주간 리스트 프로젝트 구분 (기본/백팩)
 function setWeeklyProject(p){
@@ -312,7 +312,40 @@ const uid=()=>'x'+(Date.now().toString(36)+Math.random().toString(36).slice(2,5)
 //  DATA LOAD / SAVE
 // ══════════════════════════════
 function loadDB(){ /* Firebase 모듈에서 처리 */ }
+// 게시물 링크가 "언제 등록됐는지" 기록 (갤러리 '최근 업데이트순' 용). 처음 켜질 땐 기존 링크는 날짜 없음('')으로 두고, 이후 새로 들어온 링크부터 시각을 찍음
+var _urlAddedMap=null, _urlAddedSrc=null;
+function allPostUrlsInDB(){
+  const out=[];
+  function add(p){ if(p) getPostUrls(p).forEach(function(u){ out.push(u); }); }
+  (DB.weekly||[]).forEach(function(w){ (w.people||[]).forEach(add); });
+  (DB.campaigns||[]).forEach(function(c){ (c.people||[]).forEach(add); });
+  (DB.collabs||[]).forEach(add);
+  return out;
+}
+function stampUrlAdded(){
+  try{
+    const first=!Array.isArray(DB.urlAdded);
+    if(first) DB.urlAdded=[];
+    const have=new Set(DB.urlAdded.map(function(r){return r.u;}));
+    const d=new Date(), pad=function(n){return (n<10?'0':'')+n;};
+    const now=d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())+'T'+pad(d.getHours())+':'+pad(d.getMinutes());
+    allPostUrlsInDB().forEach(function(u){
+      const k=normPostUrl(u);
+      if(!k||have.has(k)) return;
+      have.add(k);
+      DB.urlAdded.push({u:k,t:first?'':now});
+    });
+  }catch(err){ console.warn('urlAdded',err); }
+}
+function urlAddedAt(url){
+  if(!Array.isArray(DB.urlAdded)) return '';
+  if(_urlAddedSrc!==DB.urlAdded||!_urlAddedMap||_urlAddedMap.size!==DB.urlAdded.length){
+    _urlAddedSrc=DB.urlAdded; _urlAddedMap=new Map(DB.urlAdded.map(function(r){return [r.u,r.t||''];}));
+  }
+  return _urlAddedMap.get(normPostUrl(url))||'';
+}
 function save(){
+  stampUrlAdded();
   if(typeof stampProjectScope==='function') stampProjectScope();
   undoRecord();
   if(window._fbSave) window._fbSave();
@@ -392,6 +425,7 @@ function undoRestore(snap){
   Object.keys(snap).forEach(function(k){ nd[k]=JSON.parse(snap[k]); });
   ['weekly','monthly','campaigns','exposure','cost','collabs','engagement','screenshots','galleryHidden','projects','campProducts'].forEach(function(k){ if(nd[k]===undefined) nd[k]=[]; });
   if(nd.collabLabels===undefined) nd.collabLabels={};
+  if(nd.urlAdded===undefined) nd.urlAdded=null;
   DB=nd;
 }
 function undoRun(from,to,msg){
@@ -635,9 +669,11 @@ function stampProjectScope(){   // 예전 데이터에 "어느 시딩 종류인�
 }
 
 // 캠페인 참여 배지 (핸들 + 시딩 종류 기준)
+function projShort(key){ return projLabel(key).replace(/\s*시딩$/,''); }   // 예: "탱글", "🎒 백팩", "💼 스웨이드 빅백"
 function campBadges(handle,proj){
   const key=normH(handle);
   proj=proj||'기본';
+  const _pre=getProjects().length>1?projShort(proj)+' · ':'';   // 시딩 종류가 여러 개면 딱지 앞에 어느 시딩인지 표시
   const campBadgeHtml=DB.campaigns.filter(c=>c.people.some(p=>normH(p.handle)===key&&scopeProj(p)===proj)).map(c=>{
     const col=c.type==='2차 활용'?'background:#D1FAE5;color:#065F46':
               c.type==='릴스'?'background:#EEF2FF;color:#3730A3':
@@ -646,20 +682,25 @@ function campBadges(handle,proj){
               c.type==='브랜디드'?'background:#FEE2E2;color:#991B1B':
               c.type==='유튜브'?'background:#FEF9C3;color:#854D0E':
               'background:#F1F5F9;color:#475569';
-    return`<span style="font-size:10px;padding:2px 7px;border-radius:20px;font-weight:600;${col};white-space:nowrap;display:inline-flex;align-items:center;gap:4px;margin:1px">${e(campLabel(c))}<span onclick="event.stopPropagation();unlinkCampBadge('${c.id}','${e(handle)}','${e(proj)}')" style="cursor:pointer;opacity:0.6;font-weight:700" title="연결 해제">✕</span></span>`;
+    return`<span style="font-size:10px;padding:2px 7px;border-radius:20px;font-weight:600;${col};white-space:nowrap;display:inline-flex;align-items:center;gap:4px;margin:1px\">${e(_pre+campLabel(c))}<span onclick="event.stopPropagation();unlinkCampBadge('${c.id}','${e(handle)}','${e(proj)}')" style="cursor:pointer;opacity:0.6;font-weight:700" title="연결 해제">✕</span></span>`;
   }).join('');
   // collab 딱지
   const collabBadgeHtml=DB.weekly.filter(w=>(w.project||'기본')===proj).flatMap(w=>w.people).filter(p=>normH(p.handle)===key&&(p.collabTags||[]).length)
     .flatMap(p=>p.collabTags||[]).filter((v,i,a)=>a.indexOf(v)===i)
-    .map(b=>'<span style="font-size:10px;padding:2px 7px;border-radius:20px;font-weight:600;background:#EDE9FE;color:#5B21B6;white-space:nowrap;display:inline-flex;align-items:center;gap:4px;margin:1px">'+e(collabName(b))+' 협업<span onclick="event.stopPropagation();unlinkCollabBadge(\''+e(handle)+'\',\''+b+'\',\''+e(proj)+'\')" style="cursor:pointer;opacity:0.6;font-weight:700" title="연결 해제">✕</span></span>')
+    .map(b=>'<span style="font-size:10px;padding:2px 7px;border-radius:20px;font-weight:600;background:#EDE9FE;color:#5B21B6;white-space:nowrap;display:inline-flex;align-items:center;gap:4px;margin:1px">'+e(_pre+collabName(b))+' 협업<span onclick="event.stopPropagation();unlinkCollabBadge(\''+e(handle)+'\',\''+b+'\',\''+e(proj)+'\')" style="cursor:pointer;opacity:0.6;font-weight:700" title="연결 해제">✕</span></span>')
     .join('');
-  return campBadgeHtml+collabBadgeHtml||'';
+  // 다른 시딩에서 진행한 기록: 이 시딩에는 붙지 않고, '기록이 남아 있다'는 것만 작게 보여줌
+  const _others=DB.campaigns.flatMap(c=>c.people.filter(p=>normH(p.handle)===key&&scopeProj(p)!==proj).map(p=>projShort(scopeProj(p))+' · '+campLabel(c)))
+    .concat(DB.weekly.filter(w=>(w.project||'기본')!==proj&&(w.project||'기본')!==proj).flatMap(w=>w.people.filter(p=>normH(p.handle)===key).flatMap(p=>(p.collabTags||[]).map(b=>projShort(w.project||'기본')+' · '+collabName(b)+' 협업'))));
+  const _uo=_others.filter((v,i,a)=>a.indexOf(v)===i);
+  const histHtml=_uo.length?`<span title="${e('다른 시딩에서 진행한 기록이에요 (이 시딩에는 붙지 않아요)\n'+_uo.join('\n'))}" style="font-size:10px;padding:2px 7px;border-radius:20px;color:#94a3b8;border:1px dashed #cbd5e1;white-space:nowrap;display:inline-block;margin:1px;cursor:help">📜 다른 시딩 기록 ${_uo.length}건</span>`:'';
+  return campBadgeHtml+collabBadgeHtml+histHtml||'';
 }
 
 // 잘못 붙은 캠페인 딱지 연결 해제 — 이 시딩 종류에서 진행한 기록만 지움 (다른 시딩 종류의 딱지는 그대로)
 function unlinkCampBadge(campId,handle,proj){
   proj=proj||'기본';
-  if(!confirm('이 캠페인 딱지를 해제할까요?\n('+projLabel(proj)+'에서 진행한 기록만 제거돼요. 다른 시딩 종류의 딱지는 그대로 남아요)'))return;
+  if(!confirm('이 캠페인 딱지를 해제할까요?\n('+projLabel(proj)+'에서 진행한 기록만 지워져요 — 이 기록의 단가·링크·메모도 같이 지워져요. 다른 시딩에서 한 기록은 그대로 남아요)'))return;
   const c=DB.campaigns.find(x=>x.id===campId);if(!c)return;
   const key=normH(handle);
   c.people=c.people.filter(p=>!(normH(p.handle)===key&&scopeProj(p)===proj));
@@ -2229,8 +2270,8 @@ function pgExposureGallery(){
   <div style="display:flex;gap:8px;margin-bottom:12px">
     <input type="text" id="gallerySearchInput" value="${e(_gallerySearch)}" oninput="setGallerySearch(this.value)" placeholder="🔍 활동명으로 검색" style="flex:1;padding:9px 12px;border:1px solid #e0e0e0;border-radius:8px;font-size:13px;font-family:inherit">
     <div style="display:flex;border:1px solid #e0e0e0;border-radius:8px;overflow:hidden;flex-shrink:0">
-      <button onclick="setGallerySort('week')" style="padding:0 12px;font-size:12px;font-weight:600;cursor:pointer;border:none;font-family:inherit;background:${_gallerySort==='week'?'#1D4E3A':'#fff'};color:${_gallerySort==='week'?'#fff':'#555'}">🗓 주차순</button>
-      <button onclick="setGallerySort('recent')" style="padding:0 12px;font-size:12px;font-weight:600;cursor:pointer;border:none;font-family:inherit;background:${_gallerySort==='recent'?'#1D4E3A':'#fff'};color:${_gallerySort==='recent'?'#fff':'#555'}">🕐 최신 게시순</button>
+      <button onclick="setGallerySort('week')" style="padding:0 12px;font-size:12px;font-weight:600;cursor:pointer;border:none;font-family:inherit;background:${_gallerySort==='week'?'#1D4E3A':'#fff'};color:${_gallerySort==='week'?'#fff':'#555'}">🗓 배송 주차별</button>
+      <button onclick="setGallerySort('recent')" style="padding:0 12px;font-size:12px;font-weight:600;cursor:pointer;border:none;font-family:inherit;background:${_gallerySort==='recent'?'#1D4E3A':'#fff'};color:${_gallerySort==='recent'?'#fff':'#555'}">🕐 최근 업데이트순</button>
     </div>
   </div>
   <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:18px">
@@ -2241,6 +2282,64 @@ function pgExposureGallery(){
   </div>
   <div id="galleryResultsWrap"></div>`;
   renderGalleryResults();
+}
+
+function galleryCard(x,url,idx,tag){
+            const eng=getEngagement(url);
+            const shot=getScreenshot(url);
+            const h=(eng&&eng.history)||[];
+            const last=h.length?h[h.length-1]:null;
+            const first=h.length?h[0]:null;
+            let trendHtml='<span style="color:#bbb;font-size:11px">아직 기록된 반응수가 없어요</span>';
+            if(last){
+              const fmt=function(icon,key){
+                const v=last[key]||0, d=v-(first[key]||0);
+                return icon+' '+v.toLocaleString()+(h.length>1?'<span style="color:'+(d>=0?'#065F46':'#991B1B')+';font-size:11px"> ('+(d>=0?'+':'')+d+')</span>':'');
+              };
+              const hasAny=function(keys){ return keys.some(function(k){ return (last[k]||0)||(first[k]||0); }); };
+              trendHtml=fmt('❤️','likes')+' &nbsp;·&nbsp; '+fmt('💬','comments')
+                +(hasAny(['views','saves'])?'<br>'+fmt('👁','views')+' &nbsp;·&nbsp; '+fmt('🔖','saves'):'')
+                +(hasAny(['reposts','shares'])?'<br>'+fmt('♻️','reposts')+' &nbsp;·&nbsp; '+fmt('🔁','shares'):'')
+                +'<div style="color:#bbb;font-size:10px;margin-top:2px">최근 기록 '+last.date+'</div>';
+            }
+            const uid_=(x.src.wid||x.src.cid||x.src.id||'x')+'-'+(x.src.pid||'')+'-'+idx;
+            const embedHtml=shot
+              ? `<a href="${e(url)}" target="_blank" style="display:block;text-decoration:none"><img src="${e(shot.url)}" style="width:100%;display:block" loading="lazy"></a>`
+              : isYoutubeUrl(url)
+              ? `<div style="position:relative;padding-top:56.25%;background:#000"><iframe src="${e(ytEmbedUrl(url))}" style="position:absolute;top:0;left:0;width:100%;height:100%;border:0" allowfullscreen></iframe></div>`
+              : `<blockquote class="instagram-media" data-instgrm-captioned data-instgrm-permalink="${e(url)}" style="margin:0;width:100%"></blockquote>`;
+            return `<div style="background:#fff;border:1px solid #e8e8e8;border-radius:10px;overflow:hidden">
+              ${embedHtml}
+              <div style="padding:12px 14px;border-top:1px solid #f0f0f0">
+                <div style="display:flex;justify-content:space-between;align-items:flex-start">
+                  <div style="font-weight:700;font-size:13px">${e(x.handle)}${x.urls.length>1?` <span style="font-weight:400;color:#aaa;font-size:11px">(${idx+1}/${x.urls.length})</span>`:''} ${isYoutubeUrl(url)?'▶️':'📷'}</div>
+                  <button onclick='deleteFromGallery(${JSON.stringify(x.src)})' style="background:none;border:none;cursor:pointer;color:#ccc;font-size:12px;padding:0 0 0 6px" title="갤러리에서만 지우기 (주간 리스트는 유지)">🗑</button>
+                </div>
+                <div style="margin:2px 0 6px;font-size:10px;color:#8ab;display:flex;align-items:center;gap:4px">
+                  ${shot?`🔒 영구보관 · 캡처일 <input type="date" value="${shot.capturedAt||''}" onchange='updateCaptureDate(${JSON.stringify(url)},this.value)' style="border:1px solid #e0e0e0;border-radius:4px;padding:1px 4px;font-size:10px;font-family:inherit;color:#557">`:`<span style="color:#ccc">캡처 대기중</span>`}
+                </div>
+                ${!shot?`<div style="margin:4px 0 8px">
+                  <input type="file" accept="image/*" id="shot-file-${uid_}" style="display:none" onchange='manualUploadScreenshot(event,"${e(url).replace(/"/g,'&quot;')}")'>
+                  <button onclick="document.getElementById('shot-file-${uid_}').click()" style="font-size:11px;padding:4px 10px;border:1px dashed #ccc;border-radius:6px;background:none;color:#888;cursor:pointer;font-family:inherit">📸 직접 캡처 업로드 (영구보관)</button>
+                </div>`:''}
+                ${tag?`<div style="font-size:10px;color:#6b8;margin:0 0 3px">${tag}</div>`:''}
+                <div style="font-size:11px;color:#888;margin:2px 0 8px">${e(x.product)}</div>
+                <div style="font-size:12px;margin-bottom:10px">${trendHtml}</div>
+                <div style="display:flex;gap:6px;align-items:center;background:#f7fdfa;border-radius:8px;padding:8px;margin-bottom:6px">
+                  <input type="number" id="eng-like-${uid_}" placeholder="❤️ 좋아요" style="width:0;flex:1;min-width:0;padding:5px 7px;border:1px solid #e0e0e0;border-radius:6px;font-size:12px;font-family:inherit">
+                  <input type="number" id="eng-cmt-${uid_}" placeholder="💬 댓글" style="width:0;flex:1;min-width:0;padding:5px 7px;border:1px solid #e0e0e0;border-radius:6px;font-size:12px;font-family:inherit">
+                </div>
+                <div style="display:flex;gap:6px;align-items:center;background:#f7fdfa;border-radius:8px;padding:8px;margin-bottom:6px">
+                  <input type="number" id="eng-view-${uid_}" placeholder="👁 조회수" style="width:0;flex:1;min-width:0;padding:5px 7px;border:1px solid #e0e0e0;border-radius:6px;font-size:12px;font-family:inherit">
+                  <input type="number" id="eng-save-${uid_}" placeholder="🔖 저장" style="width:0;flex:1;min-width:0;padding:5px 7px;border:1px solid #e0e0e0;border-radius:6px;font-size:12px;font-family:inherit">
+                </div>
+                <div style="display:flex;gap:6px;align-items:center;background:#f7fdfa;border-radius:8px;padding:8px">
+                  <input type="number" id="eng-rp-${uid_}" placeholder="♻️ 리포스트" style="width:0;flex:1;min-width:0;padding:5px 7px;border:1px solid #e0e0e0;border-radius:6px;font-size:12px;font-family:inherit">
+                  <input type="number" id="eng-shr-${uid_}" placeholder="🔁 공유" style="width:0;flex:1;min-width:0;padding:5px 7px;border:1px solid #e0e0e0;border-radius:6px;font-size:12px;font-family:inherit">
+                  <button class="btn sm pri" data-url="${e(url)}" data-handle="${e(x.handle)}" data-uid="${uid_}" onclick="recordEngagement(this.dataset.url,this.dataset.handle,this.dataset.uid)">기록</button>
+                </div>
+              </div>
+            </div>`;
 }
 
 function renderGalleryResults(){
@@ -2257,22 +2356,45 @@ function renderGalleryResults(){
     }).filter(function(g){return g.items.length>0;});
   }
 
-  // 캡처된 것만 최근 캡처순으로 정렬, 캡처 안 된 건 원래 순서 그대로 뒤에 유지 (주차별 구조는 그대로)
-  function hasShot(x){
-    return x.urls.some(function(u){ const s=getScreenshot(u); return s&&s.capturedAt; });
+  // '최근 업데이트순': 내가 링크를 등록하거나 반응수를 기록한 가장 최근 시각 기준 (자동 캡처는 제외). 오래된 데이터는 반응수 기록일 → 캡처일 순으로 대신 사용
+  function activityStamp(url){
+    const added=urlAddedAt(url);
+    const eng=getEngagement(url);
+    const h=(eng&&eng.history)||[];
+    const lastEng=h.length?(h[h.length-1].date||''):'';
+    let best=added>lastEng?added:lastEng;
+    if(!best){ const sh=getScreenshot(url); best=(sh&&sh.capturedAt)||''; }
+    return best;
   }
-  function latestShotDate(x){
-    let latest='';
-    x.urls.forEach(function(u){
-      const shot=getScreenshot(u);
-      if(shot&&shot.capturedAt&&shot.capturedAt>latest) latest=shot.capturedAt;
+  function recentEntries(){
+    const seen=new Set(), list=[]; let order=0, pending=0;
+    filteredGroups.forEach(function(g){
+      g.items.forEach(function(x){
+        if(!x.posted){ pending++; return; }
+        x.urls.forEach(function(url,idx){
+          const k=(x.handle||'')+'|'+normPostUrl(url);
+          if(seen.has(k)) return; seen.add(k);
+          list.push({x:x,url:url,idx:idx,stamp:activityStamp(url),group:g.label,order:order++});
+        });
+      });
     });
-    return latest;
+    list.sort(function(a,b){ return b.stamp.localeCompare(a.stamp)||a.order-b.order; });
+    return {list:list,pending:pending};
   }
-  function sortByRecent(items){
-    const captured=items.filter(hasShot).sort(function(a,b){ return latestShotDate(b).localeCompare(latestShotDate(a)); });
-    const uncaptured=items.filter(function(x){return !hasShot(x);});
-    return captured.concat(uncaptured);
+  function stampLabel(st){
+    if(!st) return '';
+    return '🕐 '+(st.length>10?st.replace('T',' '):st);
+  }
+
+  if(_gallerySort==='recent'){
+    const r=recentEntries();
+    wrap.innerHTML=r.list.length===0?`<div class="nodata" style="margin-top:60px">${searching?`"${e(_gallerySearch)}" 검색 결과 없음`:'아직 등록된 게시물이 없어요'}</div>`:`
+    <div style="font-size:12px;color:#888;margin:0 2px 10px">내가 링크를 등록하거나 반응수를 기록한 순서대로 보여줘요 (날짜가 없는 예전 게시물은 반응수 기록일 → 캡처일 순).${r.pending?` · 게시대기 ${r.pending}명은 <a href="#" onclick="setGallerySort('week');return false" style="color:#1D4E3A;font-weight:700">🗓 배송 주차별</a>에서 링크를 등록하세요.`:''}</div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:14px;padding:0 0 16px">
+      ${r.list.map(function(it){ return galleryCard(it.x,it.url,it.idx,e(it.group.replace(/<[^>]*>/g,''))+(it.stamp?' · '+stampLabel(it.stamp):' · 날짜 기록 없음')); }).join('')}
+    </div>`;
+    ensureIgEmbedScript(function(){ if(window.instgrm) window.instgrm.Embeds.process(); });
+    return;
   }
 
   if(_galleryExpanded===null){
@@ -2330,63 +2452,8 @@ function renderGalleryResults(){
       </div>`:'')}
       ${!open?'':(g.items.some(function(x){return x.posted;})?`
       <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:14px;padding:4px 16px 16px">
-        ${(_gallerySort==='recent'?sortByRecent(g.items.filter(function(x){return x.posted;})):g.items.filter(function(x){return x.posted;})).flatMap(function(x){
-          return x.urls.map(function(url,idx){
-            const eng=getEngagement(url);
-            const shot=getScreenshot(url);
-            const h=(eng&&eng.history)||[];
-            const last=h.length?h[h.length-1]:null;
-            const first=h.length?h[0]:null;
-            let trendHtml='<span style="color:#bbb;font-size:11px">아직 기록된 반응수가 없어요</span>';
-            if(last){
-              const fmt=function(icon,key){
-                const v=last[key]||0, d=v-(first[key]||0);
-                return icon+' '+v.toLocaleString()+(h.length>1?'<span style="color:'+(d>=0?'#065F46':'#991B1B')+';font-size:11px"> ('+(d>=0?'+':'')+d+')</span>':'');
-              };
-              const hasAny=function(keys){ return keys.some(function(k){ return (last[k]||0)||(first[k]||0); }); };
-              trendHtml=fmt('❤️','likes')+' &nbsp;·&nbsp; '+fmt('💬','comments')
-                +(hasAny(['views','saves'])?'<br>'+fmt('👁','views')+' &nbsp;·&nbsp; '+fmt('🔖','saves'):'')
-                +(hasAny(['reposts','shares'])?'<br>'+fmt('♻️','reposts')+' &nbsp;·&nbsp; '+fmt('🔁','shares'):'')
-                +'<div style="color:#bbb;font-size:10px;margin-top:2px">최근 기록 '+last.date+'</div>';
-            }
-            const uid_=(x.src.wid||x.src.cid||x.src.id||'x')+'-'+(x.src.pid||'')+'-'+idx;
-            const embedHtml=shot
-              ? `<a href="${e(url)}" target="_blank" style="display:block;text-decoration:none"><img src="${e(shot.url)}" style="width:100%;display:block" loading="lazy"></a>`
-              : isYoutubeUrl(url)
-              ? `<div style="position:relative;padding-top:56.25%;background:#000"><iframe src="${e(ytEmbedUrl(url))}" style="position:absolute;top:0;left:0;width:100%;height:100%;border:0" allowfullscreen></iframe></div>`
-              : `<blockquote class="instagram-media" data-instgrm-captioned data-instgrm-permalink="${e(url)}" style="margin:0;width:100%"></blockquote>`;
-            return `<div style="background:#fff;border:1px solid #e8e8e8;border-radius:10px;overflow:hidden">
-              ${embedHtml}
-              <div style="padding:12px 14px;border-top:1px solid #f0f0f0">
-                <div style="display:flex;justify-content:space-between;align-items:flex-start">
-                  <div style="font-weight:700;font-size:13px">${e(x.handle)}${x.urls.length>1?` <span style="font-weight:400;color:#aaa;font-size:11px">(${idx+1}/${x.urls.length})</span>`:''} ${isYoutubeUrl(url)?'▶️':'📷'}</div>
-                  <button onclick='deleteFromGallery(${JSON.stringify(x.src)})' style="background:none;border:none;cursor:pointer;color:#ccc;font-size:12px;padding:0 0 0 6px" title="갤러리에서만 지우기 (주간 리스트는 유지)">🗑</button>
-                </div>
-                <div style="margin:2px 0 6px;font-size:10px;color:#8ab;display:flex;align-items:center;gap:4px">
-                  ${shot?`🔒 영구보관 · 캡처일 <input type="date" value="${shot.capturedAt||''}" onchange='updateCaptureDate(${JSON.stringify(url)},this.value)' style="border:1px solid #e0e0e0;border-radius:4px;padding:1px 4px;font-size:10px;font-family:inherit;color:#557">`:`<span style="color:#ccc">캡처 대기중</span>`}
-                </div>
-                ${!shot?`<div style="margin:4px 0 8px">
-                  <input type="file" accept="image/*" id="shot-file-${uid_}" style="display:none" onchange='manualUploadScreenshot(event,"${e(url).replace(/"/g,'&quot;')}")'>
-                  <button onclick="document.getElementById('shot-file-${uid_}').click()" style="font-size:11px;padding:4px 10px;border:1px dashed #ccc;border-radius:6px;background:none;color:#888;cursor:pointer;font-family:inherit">📸 직접 캡처 업로드 (영구보관)</button>
-                </div>`:''}
-                <div style="font-size:11px;color:#888;margin:2px 0 8px">${e(x.product)}</div>
-                <div style="font-size:12px;margin-bottom:10px">${trendHtml}</div>
-                <div style="display:flex;gap:6px;align-items:center;background:#f7fdfa;border-radius:8px;padding:8px;margin-bottom:6px">
-                  <input type="number" id="eng-like-${uid_}" placeholder="❤️ 좋아요" style="width:0;flex:1;min-width:0;padding:5px 7px;border:1px solid #e0e0e0;border-radius:6px;font-size:12px;font-family:inherit">
-                  <input type="number" id="eng-cmt-${uid_}" placeholder="💬 댓글" style="width:0;flex:1;min-width:0;padding:5px 7px;border:1px solid #e0e0e0;border-radius:6px;font-size:12px;font-family:inherit">
-                </div>
-                <div style="display:flex;gap:6px;align-items:center;background:#f7fdfa;border-radius:8px;padding:8px;margin-bottom:6px">
-                  <input type="number" id="eng-view-${uid_}" placeholder="👁 조회수" style="width:0;flex:1;min-width:0;padding:5px 7px;border:1px solid #e0e0e0;border-radius:6px;font-size:12px;font-family:inherit">
-                  <input type="number" id="eng-save-${uid_}" placeholder="🔖 저장" style="width:0;flex:1;min-width:0;padding:5px 7px;border:1px solid #e0e0e0;border-radius:6px;font-size:12px;font-family:inherit">
-                </div>
-                <div style="display:flex;gap:6px;align-items:center;background:#f7fdfa;border-radius:8px;padding:8px">
-                  <input type="number" id="eng-rp-${uid_}" placeholder="♻️ 리포스트" style="width:0;flex:1;min-width:0;padding:5px 7px;border:1px solid #e0e0e0;border-radius:6px;font-size:12px;font-family:inherit">
-                  <input type="number" id="eng-shr-${uid_}" placeholder="🔁 공유" style="width:0;flex:1;min-width:0;padding:5px 7px;border:1px solid #e0e0e0;border-radius:6px;font-size:12px;font-family:inherit">
-                  <button class="btn sm pri" data-url="${e(url)}" data-handle="${e(x.handle)}" data-uid="${uid_}" onclick="recordEngagement(this.dataset.url,this.dataset.handle,this.dataset.uid)">기록</button>
-                </div>
-              </div>
-            </div>`;
-          });
+        ${g.items.filter(function(x){return x.posted;}).flatMap(function(x){
+          return x.urls.map(function(url,idx){ return galleryCard(x,url,idx); });
         }).join('')}
       </div>`:'')}
     </div>`;
@@ -2634,7 +2701,7 @@ function quickSendExecute(wid,pid,targetProject){
   }
   target.people.push({...p,id:'p'+uid(),shipped:false,postUrls:[],...(((w.project||'기본')!==(target.project||'기본'))?{collabTags:[]}:{})});
   save();cm();
-  toast(`${p.handle} → ${projLabel(targetProject)}로 복사됨`);
+  toast(`${p.handle} → ${projLabel(targetProject)}로 복사됨 · 캠페인 딱지는 새로 지정해주세요 (이전 기록은 그대로 남아요)`);
   renderSB();renderPage();
 }
 function openSendToRound(wid,pid){
@@ -2672,7 +2739,7 @@ function executeSendToRound(wid,pid){
   }
   target.people.push({...p,id:'p'+uid(),shipped:false,postUrls:[],...(((w.project||'기본')!==(target.project||'기본'))?{collabTags:[]}:{})});
   save();cm();
-  toast(`${p.handle} → ${projLabel(target.project||'기본')} ${target.round}차로 복사됨`);
+  toast(`${p.handle} → ${projLabel(target.project||'기본')} ${target.round}차로 복사됨${(w.project||'기본')!==(target.project||'기본')?' · 캠페인 딱지는 새로 지정해주세요 (이전 기록은 그대로 남아요)':''}`);
   renderSB();renderPage();
 }
 function openImportP(targetWid){
@@ -2864,7 +2931,7 @@ function executeMoveP(wid){
   people.forEach(p=>target.people.push({...p,id:'p'+uid(),...(crossProj?{collabTags:[]}:{})}));
   w.people=w.people.filter(p=>!selected.includes(p.id));
   save();renderSB();renderPage();cm();
-  toast(`${selected.length}명 → ${(target.project&&target.project!=='기본')?projLabel(target.project)+' ':''}${target.round}차로 이동됨`);
+  toast(`${selected.length}명 → ${(target.project&&target.project!=='기본')?projLabel(target.project)+' ':''}${target.round}차로 이동됨${crossProj?' · 캠페인 딱지는 새로 지정해주세요 (이전 기록은 그대로 남아요)':''}`);
 }
 function addProdField(){const list=document.getElementById('prod-list');const idx=list.querySelectorAll('.prod-row').length+1;const row=document.createElement('div');row.className='fg prod-row';row.innerHTML=`<div class="fr" style="flex:1"><label>제품 ${idx}</label><input class="prod-input" placeholder="제품명"></div><button type="button" class="btn sm" onclick="this.closest('.prod-row').remove()" style="margin-top:18px;color:#e00">✕</button>`;list.appendChild(row);}
 function getProducts(){return [...document.querySelectorAll('.prod-input')].map(x=>x.value.trim()).filter(Boolean);}
@@ -3911,6 +3978,7 @@ try {
       DB.projects = data.projects || [];
       DB.campProducts = data.campProducts || [];
       DB.collabLabels = data.collabLabels || {};
+      DB.urlAdded = data.urlAdded || null;
     } else {
       seed();
       await window._fbSave();
@@ -3956,6 +4024,7 @@ onSnapshot(DB_DOC, (snap) => {
       DB.projects = data.projects || [];
       DB.campProducts = data.campProducts || [];
       DB.collabLabels = data.collabLabels || {};
+      DB.urlAdded = data.urlAdded || null;
       if(typeof stampProjectScope==='function') stampProjectScope();
       if(typeof undoReset==='function') undoReset(); // 다른 기기/자동 캡처로 바뀐 데이터를 덮어쓰지 않도록 되돌리기 기록 초기화
       renderSB();
@@ -3963,25 +4032,6 @@ onSnapshot(DB_DOC, (snap) => {
     }
   }
 });
-</script>
-<script>
-(function () {
-  function openCostFromHash() {
-    var m = (location.hash || '').match(/^#cost[=\/](\d{4}-\d{2})$/);
-    if (!m) return;
-    var tries = 0;
-    (function wait() {
-      if (typeof DB !== 'undefined' && DB && Array.isArray(DB.cost) && DB.cost.length) {
-        mainTab('cost');
-        costOpenMonth(m[1]);
-      } else if (tries++ < 50) {
-        setTimeout(wait, 200);
-      }
-    })();
-  }
-  window.addEventListener('hashchange', openCostFromHash);
-  openCostFromHash();
-})();
 </script>
 </body>
 </html>

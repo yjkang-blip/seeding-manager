@@ -844,11 +844,13 @@ function renderSB(){
   } else if(t==='campaign'){
     ensureCampProduct();
     const _cp=curCampProduct(), _prods=campProductChips(), _hasUn=DB.campaigns.some(c=>!c.product);
-    const _chip=(key,label,on)=>`<button data-k="${e(key)}" onclick="setCampProduct(this.dataset.k)" style="flex:1 1 auto;padding:7px 8px;border-radius:8px;font-size:12px;font-weight:600;cursor:pointer;border:none;font-family:inherit;white-space:nowrap;background:${on?'#52B788':'rgba(255,255,255,.08)'};color:#fff">${label}</button>`;
-    h+=`<div style="display:flex;flex-wrap:wrap;gap:4px;padding:0 4px 6px">
-      ${_chip('__all','전체',_cp==='__all')}${_prods.map(n=>_chip(n,'📦 '+e(n),_cp===n)).join('')}${(_prods.length&&_hasUn)?_chip('','제품 미지정',_cp===''):''}
-    </div>
-    <div style="padding:0 4px 10px"><button onclick="openCampProductManager()" style="width:100%;padding:5px 8px;border-radius:7px;border:1px dashed rgba(255,255,255,.3);background:transparent;color:rgba(255,255,255,.65);font-size:11px;font-family:inherit;cursor:pointer">＋ 제품 추가 · 관리</button></div>`;
+    const _opt=(key,label)=>`<option value="${e(key)}"${_cp===key?' selected':''}>${label}</option>`;
+    h+=`<div style="display:flex;gap:6px;padding:0 4px 12px">
+      <select onchange="setCampProduct(this.value)" title="제품별로 보기" style="flex:1;min-width:0;padding:7px 8px;border-radius:8px;border:none;font-size:12px;font-weight:600;font-family:inherit;background:#fff;color:#1D4E3A;cursor:pointer">
+        ${_opt('__all','📦 전체 제품')}${_prods.map(n=>_opt(n,e(n))).join('')}${(_prods.length&&_hasUn)?_opt('','제품 미지정'):''}
+      </select>
+      <button onclick="openCampProductManager()" title="제품 추가 · 관리" style="flex:0 0 auto;padding:0 10px;border-radius:8px;border:1px solid rgba(255,255,255,.3);background:transparent;color:rgba(255,255,255,.8);font-size:12px;font-family:inherit;cursor:pointer">⚙</button>
+    </div>`;
     const _ptxt=_cp==='__all'?'':(_cp===''?'제품 미지정 · ':_cp+' · ');
     h+=`<div class="sb-ttl">${e(_ptxt)}${cur.campType} 캠페인</div>`;
     const _cl=DB.campaigns.filter(c=>c.type===cur.campType&&campInProduct(c));
@@ -1733,7 +1735,7 @@ function pgCampaign(){
   const isCollabTab=cur.campType==='__zvzo'||cur.campType==='__branderz';
   if(!isCollabTab&&!types.includes(cur.campType)&&types.length) cur.campType=types[0];
   ensureCampProduct();
-  const filtered=DB.campaigns.filter(c=>c.type===cur.campType&&campInProduct(c)).sort((a,b)=>b.round-a.round);
+  const filtered=DB.campaigns.filter(c=>c.type===cur.campType&&campInProduct(c)).sort((a,b)=>(b.date||'').localeCompare(a.date||'')||(b.round-a.round));
   const _cpSel=curCampProduct();
   const _ptxt=_cpSel==='__all'?'':'📦 '+(_cpSel===''?'제품 미지정':_cpSel)+' · ';
   const c=cur.id?DB.campaigns.find(x=>x.id===cur.id&&x.type===cur.campType):null;
@@ -1781,27 +1783,26 @@ function pgCampaign(){
     <div class="tw">
       <div class="tw-h"><h3>${e(_ptxt)}${cur.campType==='릴스'?'🎬':cur.campType==='2차 활용'?'♻️':'📌'} ${cur.campType} 캠페인</h3><span class="sub">${filtered.length}차 · 총 ${totalP}명</span></div>
       <div class="tsc"><table>
-        <thead><tr><th>제품</th><th>차수</th><th>날짜</th><th>발송월</th><th>업로드월</th><th>인원</th><th>팔로워</th><th>${cur.campType==='릴스'?'비용':'배송지 확보'}</th><th></th></tr></thead>
-        <tbody>${filtered.length===0?`<tr><td colspan="9" class="nodata">차수를 추가해주세요</td></tr>`:
+        <thead><tr><th>차수</th><th>날짜</th><th>인원</th><th>팔로워</th><th>${cur.campType==='릴스'?'비용':'배송지 확보'}</th><th>발송 → 업로드</th><th></th></tr></thead>
+        <tbody>${filtered.length===0?`<tr><td colspan="7" class="nodata">차수를 추가해주세요</td></tr>`:
           campGroups(filtered).map(gr=>{
-            const _gh=(_cpSel==='__all'&&filtered.some(x=>x.product))?`<tr><td colspan="9" style="background:#f7fdfa;font-weight:700;color:#1D4E3A;font-size:12px;padding:8px 14px">📦 ${e(gr.product||'제품 미지정')} <span style="font-weight:400;color:#888">· ${gr.items.length}개 차수 · ${gr.items.reduce((a,x)=>a+x.people.length,0)}명</span></td></tr>`:'';
+            const _showGh=(_cpSel==='__all'&&filtered.some(x=>x.product));
+            const _gh=_showGh?`<tr><td colspan="7" style="background:#f7fdfa;font-weight:700;color:#1D4E3A;font-size:13px;padding:10px 14px">📦 ${e(gr.product||'제품 미지정')} <span style="font-weight:400;color:#888;font-size:11px">· ${gr.items.length}개 차수 · ${gr.items.reduce((a,x)=>a+x.people.length,0)}명</span></td></tr>`:'';
             return _gh+gr.items.map(c=>{
             const fee=c.people.reduce((a,p)=>{const n=parseInt((p.fee||'').replace(/[^0-9]/g,''));return a+(n||0);},0);
             const f=c.people.reduce((a,p)=>a+(p.followers||0),0);
-            const sendDates=c.people.map(p=>p.sendDate).filter(Boolean);
-            const uploadDates=c.people.map(p=>p.uploadDate).filter(Boolean);
-            const sendMonths=[...new Set(sendDates.map(d=>d.slice(0,7)))].join(', ')||'-';
-            const uploadMonths=[...new Set(uploadDates.map(d=>d.slice(0,7)))].join(', ')||'-';
-            return`<tr>
-              <td><input list="camp-prod-list" value="${e(c.product||'')}" placeholder="제품 미지정" style="width:130px;padding:4px 8px;border-radius:6px;border:1px solid #e8e8e8;font-size:12px;font-family:inherit" onchange="updCProduct('${c.id}',this.value)"></td>
-              <td><input type="number" value="${c.round}" min="1" style="width:48px;padding:4px 7px;border-radius:6px;border:1px solid #e8e8e8;font-size:13px;font-weight:700;font-family:inherit" onchange="updCRound('${c.id}',this.value)"><span style="font-size:12px;color:#bbb">차</span></td>
-              <td><input type="date" value="${c.date}" style="padding:4px 8px;border-radius:6px;border:1px solid #e8e8e8;font-size:12px;font-family:inherit" onchange="updCDate('${c.id}',this.value)"></td>
-              <td><span style="font-size:11px;color:#52B788">${sendMonths}</span></td>
-              <td><span style="font-size:11px;color:#3B82F6">${uploadMonths}</span></td>
+            const sendMonths=[...new Set(c.people.map(p=>p.sendDate).filter(Boolean).map(d=>d.slice(0,7)))].join(', ');
+            const uploadMonths=[...new Set(c.people.map(p=>p.uploadDate).filter(Boolean).map(d=>d.slice(0,7)))].join(', ');
+            const flow=(sendMonths||uploadMonths)?`<span style="font-size:11px;color:#888">${sendMonths||'-'} → ${uploadMonths||'-'}</span>`:'<span style="color:#ddd">-</span>';
+            return`<tr style="cursor:pointer" onclick="selC('${c.id}')">
+              <td style="font-weight:700;font-size:14px;color:#1D4E3A;white-space:nowrap">${c.round}차${(c.name&&c.name!==c.type+' 캠페인')?` <span style="font-weight:400;font-size:11px;color:#888">${e(c.name)}</span>`:''}</td>
+              <td style="font-size:12px;color:#555">${e(c.date)}</td>
               <td>${c.people.length}명</td>
               <td>${(f/10000).toFixed(1)}만</td>
               <td>${cur.campType==='릴스'?fee+'만원':c.people.filter(p=>p.address).length+'명'}</td>
-              <td style="white-space:nowrap">
+              <td>${flow}</td>
+              <td style="white-space:nowrap;text-align:right" onclick="event.stopPropagation()">
+                <button class="btn sm" onclick="openEditCamp('${c.id}')" title="제품·차수·날짜 수정">✏️</button>
                 <button class="btn sm" onclick="selC('${c.id}')">열기 →</button>
                 <button class="btn sm dan" onclick="delC('${c.id}')">🗑</button>
               </td>
@@ -1837,7 +1838,7 @@ function pgCampaign(){
       <tbody>${c.people.length===0?`<tr><td colspan="12" class="nodata">인원을 추가해주세요</td></tr>`:
         c.people.map((p,i)=>`<tr>
           <td style="color:#ccc">${i+1}</td>
-          <td style="font-weight:700">${e(p.handle)} <select title="시딩 종류 딱지 — 눌러서 바꿀 수 있어요 (예: 스웨이드 빅백 시딩)" onchange="updCPProject('${c.id}','${p.id}',this.value)" style="font-size:9px;font-weight:600;color:#5B21B6;background:#EDE9FE;border:none;border-radius:10px;padding:1px 3px;cursor:pointer;font-family:inherit;max-width:130px">${projOptionsHtml(scopeProj(p))}</select>${getPostUrls(p).length?getPostUrls(p).map(function(u){return ` <a href="${e(u)}" target="_blank" title="게시물 보기" style="text-decoration:none;font-size:11px">🔗</a>`;}).join(''):''}</td>
+          <td style="font-weight:700">${e(p.handle)}${getPostUrls(p).length?getPostUrls(p).map(function(u){return ` <a href="${e(u)}" target="_blank" title="게시물 보기" style="text-decoration:none;font-size:11px">🔗</a>`;}).join(''):''}</td>
           <td>${p.url?`<a href="${e(p.url)}" target="_blank" style="font-size:11px">${e(p.url.replace('https://','').slice(0,20))}…</a>`:'-'}</td>
           <td style="font-size:11px">${p.followers?p.followers.toLocaleString():'-'}</td>
           <td style="max-width:160px;font-size:11px">${e(prodStr(p))||'<span style="color:#bbb">미정</span>'}</td>
@@ -3311,7 +3312,8 @@ function campProductChips(){
   const names=[];
   (DB.campProducts||[]).forEach(n=>{ if(n&&names.indexOf(n)<0) names.push(n); });
   DB.campaigns.forEach(c=>{ if(c.product&&names.indexOf(c.product)<0) names.push(c.product); });
-  return names;
+  const nw=n=>DB.campaigns.filter(c=>c.product===n).reduce((m,c)=>((c.date||'')>m?(c.date||''):m),'');
+  return names.sort((a,b)=>nw(b).localeCompare(nw(a)));   // 최근 캠페인이 있는 제품이 위
 }
 function curCampProduct(){ const p=cur.campProduct; return (p===undefined||p===null)?'__all':p; }
 function ensureCampProduct(){
@@ -3394,8 +3396,10 @@ function campProductListHtml(){ return '<datalist id="camp-prod-list">'+campProd
 function campGroups(list){                     // 제품별 묶음 (제품 미지정은 맨 뒤, 차수는 큰 순)
   const map=new Map();
   list.forEach(c=>{ const k=c.product||''; if(!map.has(k)) map.set(k,[]); map.get(k).push(c); });
-  const keys=[...map.keys()].sort((a,b)=>((a===''?1:0)-(b===''?1:0))||a.localeCompare(b,'ko'));
-  return keys.map(k=>({product:k,items:map.get(k).sort((a,b)=>b.round-a.round)}));
+  const byNew=(a,b)=>(b.date||'').localeCompare(a.date||'')||(b.round-a.round);   // 날짜 최신 → 차수 큰 순
+  const newest=k=>map.get(k).reduce((m,c)=>((c.date||'')>m?(c.date||''):m),'');
+  const keys=[...map.keys()].sort((a,b)=>((a===''?1:0)-(b===''?1:0))||newest(b).localeCompare(newest(a))||a.localeCompare(b,'ko'));   // 제품도 최근 캠페인이 있는 쪽이 위, 미지정은 맨 뒤
+  return keys.map(k=>({product:k,items:map.get(k).sort(byNew)}));
 }
 function updCProduct(cid,val){ const c=DB.campaigns.find(x=>x.id===cid); if(c){ c.product=String(val||'').trim(); save(); renderSB(); renderPage(); toast('제품 수정됨'); } }
 function openEditCamp(cid){
@@ -3451,7 +3455,7 @@ function collabTypeOpts(brand){
 // ── 협업 일정 탭 (zvzo / 브랜더진) ──
 function pgCollabTab(brand, subHtml){
   if(!DB.collabs) DB.collabs=[];
-  const items=DB.collabs.filter(x=>x.brand===brand).sort((a,b)=>a.startDate.localeCompare(b.startDate));
+  const items=DB.collabs.filter(x=>x.brand===brand).sort((a,b)=>b.startDate.localeCompare(a.startDate));
   document.getElementById('nav-act').innerHTML='<button class="btn pri" data-brand="'+brand+'" onclick="openAddCollab(this.dataset.brand)">＋ 협업 추가</button>';
   const rows=items.length===0?'<tr><td colspan="9" class="nodata">협업을 추가해주세요</td></tr>':items.map(function(item){
     var s=new Date(item.startDate),en=new Date(item.endDate),td=new Date();
